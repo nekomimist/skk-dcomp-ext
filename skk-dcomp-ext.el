@@ -7,9 +7,13 @@
 
 ;;; Commentary:
 
+;; Early completion of long words in DDSKK.
+;; Predicts final spellings from 1-3 kana of an okuri-nashi reading using
+;; the current buffer, open buffers (for katakana), and the personal dictionary.
+;;
 ;; Enable with (add-hook 'skk-mode-hook #'skk-dcomp-ext-mode).
-;; TAB selects a spelling.  Continue typing to accept, or press SPC
-;; to convert the original reading.  No changes to the search programs.
+;; Press TAB to cycle candidates, continue typing or press C-j to commit,
+;; or press SPC to convert the original reading.
 
 ;;; Code:
 

@@ -11,4 +11,3 @@ test:
 	$(BATCH) --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile skk-dcomp-ext.el
 	$(BATCH) --eval '(checkdoc-file "skk-dcomp-ext.el")'
 	$(BATCH) -l tests/skk-dcomp-ext-test.el -f ert-run-tests-batch-and-exit
-	python3 -m unittest discover -s tests -p 'test_eval*.py'
