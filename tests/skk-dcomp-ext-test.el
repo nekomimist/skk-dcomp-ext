@@ -19,6 +19,7 @@
           (skk-show-inline nil)
           (skk-show-tooltip nil)
           (skk-egg-like-newline t)
+          (dabbrev-check-other-buffers nil)
           (skk-dcomp-ext--history nil)
           (buffer (generate-new-buffer "*dcomp*")))
      (with-temp-file skk-jisyo
@@ -74,11 +75,11 @@
   (skk-dcomp-ext-test--with-skk
     (execute-kbd-macro (kbd "I n s u t o - r u q"))
     (should (equal (buffer-string) "インストール"))
-    (should (equal (skk-dcomp-ext--candidates "いん" (point-min))
+    (should-not skk-dcomp-ext--history)
+    (should (equal (skk-dcomp-ext--candidates "い" (point))
                    '(("いんすとーる" . "インストール"))))
-    (should-not (skk-dcomp-ext--candidates "い" (point-min)))
-    (skk-dcomp-ext-clear-history)
-    (should-not (skk-dcomp-ext--candidates "いん" (point-min)))))
+    (erase-buffer)
+    (should-not (skk-dcomp-ext--candidates "いん" (point)))))
 
 (ert-deftest skk-dcomp-ext-test-space-after-tab ()
   (skk-dcomp-ext-test--with-skk
@@ -116,7 +117,83 @@
   (skk-dcomp-ext-test--with-skk
     (execute-kbd-macro (kbd "q i n s u t o - r u q"))
     (should (equal (buffer-string) "インストール"))
-    (should (equal (skk-dcomp-ext--candidates "いん" (point-min))
+    (should-not skk-dcomp-ext--history)
+    (should (equal (skk-dcomp-ext--candidates "いん" (point))
                    '(("いんすとーる" . "インストール"))))))
+
+(ert-deftest skk-dcomp-ext-test-katakana-both-directions ()
+  (skk-dcomp-ext-test--with-skk
+    (insert "インストールとインターネット。")
+    (save-excursion (insert "インスタンスとインストール。"))
+    (let ((dabbrev-check-other-buffers t)
+          (dabbrev-select-buffers-function (lambda () (ert-fail "Unexpected fallback"))))
+      (should (equal (mapcar #'cdr (skk-dcomp-ext--candidates "いん" (point)))
+                     '("インターネット" "インストール" "インスタンス"))))
+    (goto-char (point-min))
+    (should (equal (cdar (skk-dcomp-ext--candidates "い" (point))) "インストール"))))
+
+(ert-deftest skk-dcomp-ext-test-katakana-boundaries ()
+  (skk-dcomp-ext-test--with-skk
+    (insert "メインストリーム。インストール")
+    (let ((skk-dcomp-ext-lookback 6))
+      (should-not (skk-dcomp-ext--candidates "んす" (point))))
+    (goto-char (point-min))
+    (should (equal (mapcar #'cdr (skk-dcomp-ext--candidates "いん" (point)))
+                   '("インストール")))
+    (let ((skk-dcomp-ext-lookback 5))
+      (should-not (skk-dcomp-ext--candidates "めい" (point))))))
+
+(ert-deftest skk-dcomp-ext-test-katakana-other-buffer ()
+  (skk-dcomp-ext-test--with-skk
+    (let* ((source (generate-new-buffer "kata-source"))
+           (dabbrev-check-other-buffers t)
+           (dabbrev-search-these-buffers-only (list (buffer-name source)))
+           (skk-dcomp-ext-history-size 0))
+      (unwind-protect
+          (progn
+            (with-current-buffer source
+              (insert "インストール")
+              (goto-char 3))
+            (execute-kbd-macro (kbd "I"))
+            (should-not skk-dcomp-ext--menu)
+            (execute-kbd-macro (kbd "n n"))
+            (should (equal skk-dcomp-ext--menu '(("いんすとーる" . "インストール"))))
+            (should (= (with-current-buffer source (point)) 3))
+            (execute-kbd-macro (kbd "TAB C-j"))
+            (should (equal (buffer-string) "インストール"))
+            (should-not skk-dcomp-ext--history)
+            (erase-buffer)
+            (kill-buffer source)
+            (should-not (skk-dcomp-ext--candidates "いん" (point))))
+        (when (buffer-live-p source) (kill-buffer source))))))
+
+(ert-deftest skk-dcomp-ext-test-dabbrev-settings ()
+  (let* ((same (generate-new-buffer "kata-friend"))
+         (other (generate-new-buffer "kata-other"))
+         (dabbrev-check-other-buffers t)
+         (dabbrev-check-all-buffers nil)
+         (dabbrev-select-buffers-function (lambda () (list same other))))
+    (unwind-protect
+        (progn
+          (with-current-buffer same (insert "インストール"))
+          (with-current-buffer other (insert "インスタンス"))
+          (should (equal (mapcar #'cdr (skk-dcomp-ext--remote-katakana "いん"))
+                         '("インストール" "インスタンス")))
+          (let ((skk-dcomp-ext-buffer-limit 1))
+            (should (equal (skk-dcomp-ext--other-buffers) (list same))))
+          (let ((dabbrev-ignored-buffer-regexps '("kata-friend")))
+            (should (equal (skk-dcomp-ext--other-buffers) (list other))))
+          (let ((dabbrev-check-other-buffers 'ask))
+            (should-not (skk-dcomp-ext--other-buffers))))
+      (kill-buffer same)
+      (kill-buffer other))))
+
+(ert-deftest skk-dcomp-ext-test-history-excludes-katakana ()
+  (let ((skk-dcomp-ext--history nil))
+    (skk-dcomp-ext--remember '("たんごへんかん" . "単語変換"))
+    (skk-dcomp-ext--remember '("いんすとーる" . "インストール"))
+    (should (equal skk-dcomp-ext--history '(("たんごへんかん" . "単語変換"))))
+    (skk-dcomp-ext-clear-history)
+    (should-not skk-dcomp-ext--history)))
 
 ;;; skk-dcomp-ext-test.el ends here

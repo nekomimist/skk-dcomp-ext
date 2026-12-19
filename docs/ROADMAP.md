@@ -4,7 +4,12 @@
 
 - [x] Show up to three spellings using DDSKK's multiple-candidate display.
 - [x] Keep one-kana predictions local and use the personal dictionary and
-      session history for longer prefixes.
+      dictionary history for longer prefixes.
+- [x] Find katakana in the current buffer in both directions. For two
+      or more kana, fall back to other buffers selected by dabbrev when
+      no eligible local katakana matches. Keep no katakana history.
+- [ ] Compare buffer search against the historical Phase 10.5 replay,
+      which simulated katakana history across posts.
 - [ ] Measure acceptance, corrections, and display stability during editing.
 
 ## Experiments inherited from skk-zenz

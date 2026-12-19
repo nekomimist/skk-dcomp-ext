@@ -14,6 +14,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'dabbrev)
 (require 'seq)
 (require 'skk-dcomp)
 
@@ -30,11 +31,16 @@
   :type 'positive-integer)
 
 (defcustom skk-dcomp-ext-lookback 10000
-  "Maximum number of characters to search before the reading."
+  "Maximum characters to search in each direction per buffer."
   :type 'positive-integer)
 
+(defcustom skk-dcomp-ext-buffer-limit 12
+  "Maximum other buffers to scan for katakana after two or more kana.
+Set to zero to restrict katakana search to the current buffer."
+  :type 'natnum)
+
 (defcustom skk-dcomp-ext-history-size 200
-  "Number of recently used spellings shared across buffers in memory.
+  "Number of recent dictionary spellings shared across buffers in memory.
 Set to zero to disable sharing."
   :type 'natnum)
 
@@ -80,7 +86,8 @@ Set to zero to disable sharing."
 
 (defun skk-dcomp-ext--remember (pair)
   "Move PAIR to the front of the in-memory history."
-  (when (> skk-dcomp-ext-history-size 0)
+  (when (and (> skk-dcomp-ext-history-size 0)
+             (not (string-match-p "\\`[ァ-ヺー]+\\'" (cdr pair))))
     (setq skk-dcomp-ext--history
           (seq-take (cons pair (delete pair skk-dcomp-ext--history))
                     skk-dcomp-ext-history-size))))
@@ -91,35 +98,96 @@ Set to zero to disable sharing."
   (interactive)
   (setq skk-dcomp-ext--history nil))
 
-(defun skk-dcomp-ext--katakana-pair (text)
-  "Return a reading and spelling pair for katakana TEXT."
-  (cons (skk-katakana-to-hiragana text) text))
+(defun skk-dcomp-ext--katakana (prefix start end)
+  "Find whole katakana runs matching PREFIX between START and END.
+Return (POSITION READING . TEXT) entries, latest first."
+  (save-excursion
+    (goto-char start)
+    (let ((needle (skk-hiragana-to-katakana prefix))
+          (case-fold-search nil)
+          hits)
+      (while (search-forward needle end t)
+        (let ((pos (- (point) (length needle))))
+          (skip-chars-forward "ァ-ヺー" end)
+          ;; Neither the prefix nor the scan boundary may split a run.
+          (unless (or (and (> pos (point-min))
+                           (save-excursion (goto-char (1- pos)) (looking-at-p "[ァ-ヺー]")))
+                      (looking-at-p "[ァ-ヺー]"))
+            (let* ((text (buffer-substring-no-properties pos (point)))
+                   (kana (skk-katakana-to-hiragana text)))
+              (when (skk-dcomp-ext--eligible prefix kana)
+                (push (cons pos (cons kana text)) hits))))))
+      hits)))
+
+(defun skk-dcomp-ext--other-buffers ()
+  "Select buffers in dabbrev order without asking during input."
+  (when (and (> skk-dcomp-ext-buffer-limit 0)
+             (eq dabbrev-check-other-buffers t))
+    (let ((sources (or dabbrev-search-these-buffers-only
+                       (append (funcall dabbrev-select-buffers-function)
+                               (and dabbrev-check-all-buffers (buffer-list)))))
+          result)
+      (while (and sources (< (length result) skk-dcomp-ext-buffer-limit))
+        (let* ((source (pop sources))
+               (buf (and source (get-buffer source)))
+               (name (and buf (buffer-name buf))))
+          (when (and name (not (eq buf (current-buffer)))
+                     (not (memq buf result)) (not (minibufferp buf))
+                     (not (string-prefix-p " " name))
+                     (not (member name dabbrev-ignored-buffer-names))
+                     (not (seq-some (lambda (re) (string-match-p re name))
+                                    dabbrev-ignored-buffer-regexps))
+                     (not (and (boundp 'dabbrev-ignored-buffer-modes)
+                               (apply #'provided-mode-derived-p
+                                      (buffer-local-value 'major-mode buf)
+                                      dabbrev-ignored-buffer-modes))))
+            (push buf result))))
+      (nreverse result))))
+
+(defun skk-dcomp-ext--remote-katakana (prefix)
+  "Collect matching katakana for PREFIX from other buffers."
+  (let ((radius skk-dcomp-ext-lookback)
+        (limit skk-dcomp-ext-limit)
+        (buffers (skk-dcomp-ext--other-buffers))
+        result)
+    (while (and buffers (< (length result) limit))
+      (let ((buf (pop buffers)))
+        (when (buffer-live-p buf)
+          (with-current-buffer buf
+            (let* ((origin (point))
+                   (hits (skk-dcomp-ext--katakana
+                          prefix (max (point-min) (- origin radius))
+                          (min (point-max) (+ origin radius)))))
+              (setq hits (sort hits (lambda (a b)
+                                      (< (abs (- (car a) origin))
+                                         (abs (- (car b) origin))))))
+              (while (and hits (< (length result) limit))
+                (let ((pair (cdr (pop hits))))
+                  (cl-pushnew pair result :test #'equal))))))))
+    (nreverse result)))
 
 (defun skk-dcomp-ext--candidates (prefix end)
-  "Find candidates for PREFIX in the text before END and the dictionary."
+  "Find spellings for PREFIX before END, after point and in other buffers."
   (save-match-data
     (save-excursion
       (let* ((start (max (point-min) (- end skk-dcomp-ext-lookback)))
              (dict (skk-dcomp-ext--dictionary prefix))
-             (history (and (> skk-dcomp-ext-history-size 0)
-                           (cl-remove-if-not
-                            (lambda (pair)
-                              (and (skk-dcomp-ext--eligible prefix (car pair))
-                                   (or (member pair dict)
-                                       (string-match-p "\\`[ァ-ヺー]+\\'" (cdr pair)))))
-                            skk-dcomp-ext--history)))
-             local)
+             (before (skk-dcomp-ext--katakana prefix start end))
+             (after (skk-dcomp-ext--katakana
+                     prefix (point) (min (point-max) (+ (point) skk-dcomp-ext-lookback))))
+             (extended (> (length prefix) 1))
+             (history (and extended (> skk-dcomp-ext-history-size 0)
+                           (seq-filter (lambda (pair) (member pair dict))
+                                       skk-dcomp-ext--history)))
+             (fallback (and extended (not before) (not after)
+                            (skk-dcomp-ext--remote-katakana prefix))))
         (dolist (pair dict)
           (goto-char end)
           (when (search-backward (cdr pair) start t)
-            (push (cons (point) pair) local)))
-        (goto-char start)
-        (while (re-search-forward "[ァ-ヺ][ァ-ヺー]*" end t)
-          (let ((pair (skk-dcomp-ext--katakana-pair (match-string-no-properties 0))))
-            (when (skk-dcomp-ext--eligible prefix (car pair))
-              (push (cons (match-beginning 0) pair) local))))
-        (let ((pairs (append (mapcar #'cdr (sort local (lambda (a b) (> (car a) (car b)))))
-                             (when (> (length prefix) 1) (append history dict))))
+            (push (cons (point) pair) before)))
+        (let ((pairs (append (mapcar #'cdr (sort before (lambda (a b) (> (car a) (car b)))))
+                             (mapcar #'cdr (nreverse after))
+                             history fallback (and extended dict)))
               seen result)
           (while (and pairs (< (length result) skk-dcomp-ext-limit))
             (let ((pair (pop pairs)))
@@ -161,18 +229,7 @@ Set to zero to disable sharing."
                  (stringp (car entry)) (stringp (cadr entry)))
         (setq skk-dcomp-ext--last-confirmation entry)
         (skk-dcomp-ext--remember
-         (cons (car entry) (car (split-string (cadr entry) ";"))))))
-    ;; Both q after a reading and q leaving katakana mode finish a run.
-    (when (and (not skk-henkan-mode) (not skk-katakana)
-               (memq this-command '(skk-insert skk-toggle-characters))
-               (eq last-command-event ?q))
-      (let ((end (point)))
-        (save-excursion
-          (skip-chars-backward "ァ-ヺー")
-          (when (>= (- end (point)) 3)
-            (skk-dcomp-ext--remember
-             (skk-dcomp-ext--katakana-pair
-              (buffer-substring-no-properties (point) end)))))))))
+         (cons (car entry) (car (split-string (cadr entry) ";"))))))))
 
 (defun skk-dcomp-ext--refresh ()
   "Refresh predictions after an input command."
