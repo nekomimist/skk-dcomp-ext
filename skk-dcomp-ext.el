@@ -14,6 +14,7 @@
 ;; Enable with (add-hook 'skk-mode-hook #'skk-dcomp-ext-mode).
 ;; Press TAB to cycle candidates, continue typing or press C-j to commit,
 ;; or press SPC to convert the original reading.
+;; RET commits and adds a newline only when `skk-egg-like-newline' is nil.
 
 ;;; Code:
 
@@ -281,7 +282,9 @@ Return (POSITION READING . TEXT) entries, latest first."
       (let ((pair (nth skk-dcomp-ext--index skk-dcomp-ext--menu)))
         (if (or (eq this-command 'keyboard-quit) (eq last-command-event skk-start-henkan-char))
             (skk-dcomp-ext--replace skk-dcomp-ext--key)
-          (skk-kakutei)
+          ;; Leave `skk-henkan-mode' intact for DDSKK's newline check.
+          (unless (memq last-command-event '(?\r return))
+            (skk-kakutei))
           (skk-dcomp-ext--remember pair))))
     (skk-dcomp-ext--hide)))
 

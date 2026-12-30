@@ -63,6 +63,32 @@
     (execute-kbd-macro (kbd "TAB TAB C-j"))
     (should (equal (buffer-string) "単語返還"))))
 
+(ert-deftest skk-dcomp-ext-test-return-after-tab ()
+  (skk-dcomp-ext-test--with-skk
+    (execute-kbd-macro (kbd "T a n g o TAB RET"))
+    (should (equal (buffer-string) "単語変換"))
+    (should-not skk-henkan-mode)
+    (should-not skk-dcomp-ext--menu)
+    (should-not skk-dcomp-multiple-overlays)
+    (should (equal skk-dcomp-ext--history '(("たんごへんかん" . "単語変換"))))
+    (execute-kbd-macro (kbd "RET"))
+    (should (equal (buffer-string) "単語変換\n"))))
+
+(ert-deftest skk-dcomp-ext-test-return-event-after-tab ()
+  (skk-dcomp-ext-test--with-skk
+    ;; Bind <return> directly so Emacs does not translate it to RET.
+    (local-set-key [return] #'newline-and-indent)
+    (execute-kbd-macro (kbd "T a n g o TAB TAB <return>"))
+    (should (equal (buffer-string) "単語返還"))
+    (should-not skk-henkan-mode)))
+
+(ert-deftest skk-dcomp-ext-test-return-after-tab-with-newline ()
+  (skk-dcomp-ext-test--with-skk
+    (let ((skk-egg-like-newline nil))
+      (execute-kbd-macro (kbd "T a n g o TAB RET"))
+      (should (equal (buffer-string) "単語変換\n"))
+      (should-not skk-henkan-mode))))
+
 (ert-deftest skk-dcomp-ext-test-spc ()
   (skk-dcomp-ext-test--with-skk
     (execute-kbd-macro (kbd "T a n g o SPC"))
